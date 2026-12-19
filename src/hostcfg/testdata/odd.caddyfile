@@ -1,0 +1,8 @@
+# A block without a reverse_proxy directive, and a one-line block.
+
+health.mesh.homelabb.cc {
+	import mesh_tls
+	respond "ok"
+}
+
+one.mesh.homelabb.cc { reverse_proxy http://10.0.0.3:9000 }

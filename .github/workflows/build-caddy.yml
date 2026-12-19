@@ -98,6 +98,9 @@ jobs:
           go-version-file: 'src/go.mod'
           cache-dependency-path: src/go.sum
       - run: go version
+      - name: Test mesh CLI
+        working-directory: src
+        run: go test ./hostcfg/... ./hostcmd/... ./mesh/... ./cmd/mesh/...
       - name: Build
         working-directory: src
         run: |

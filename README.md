@@ -194,6 +194,99 @@ GOOS=windows GOARCH=amd64 go build -o caddy-windows-amd64.exe .
 GOOS=darwin GOARCH=arm64 go build -o caddy-darwin-arm64 .
 ```
 
+## 🌐 Managed host commands (`add-host` / `remove-host`)
+
+The custom build registers two generic subcommands for maintaining reverse-proxy entries in a managed Caddyfile fragment:
+
+```bash
+# Add app.example.com -> http://10.0.0.5:8080
+caddy add-host 10.0.0.5:8080 app.example.com
+
+# Add a block that imports a TLS snippet (used by the-freezer's mesh setup)
+caddy add-host 10.8.20.2:8123 homeassistant.mesh.homelabb.cc --import mesh_tls
+
+# The host already exists: only its upstream is changed
+caddy add-host 10.8.20.9:8123 homeassistant.mesh.homelabb.cc
+
+# Remove a block
+caddy remove-host homeassistant.mesh.homelabb.cc
+
+# Preview the diff without writing anything
+caddy add-host 10.0.0.5:8080 app.example.com --dry-run
+```
+
+`<upstream>` may be `host`, `host:port`, `http://...` or `https://...`; a bare `host[:port]` becomes `http://host[:port]`. `<host>` is a full hostname - there is no implied suffix and no mesh-specific logic.
+
+Defaults:
+
+- `--file /caddyfile.d/60-managed.caddyfile` - the managed fragment being edited.
+- `--config /etc/caddy/$MODE.Caddyfile` (`dev` when `MODE` is unset; `CADDY_CONFIG` overrides) - the main Caddyfile used to adapt and validate the full configuration.
+- `--admin` - taken from the adapted config's admin listener, otherwise `localhost:2019`.
+
+Every change is shown as a diff and needs confirmation; `--yes` applies it and `--dry-run` only previews. Applying first adapts and validates the full config against a staged candidate fragment, so the live fragment is never replaced by an invalid config; only then does it write a dated backup and atomically replace the fragment. On success it reloads the running instance through the admin API (`POST /load` with the adapted JSON), skipping the reload when the adapted config already matches the running one. `--import <snippet>` is repeatable and only affects newly created blocks.
+
+The generic core is in `src/hostcfg` and the subcommands are in `src/hostcmd`, so both can be reused by a future web UI. The mesh CLI below is a thin wrapper around the same core.
+
+## 🕸️ Mesh CLI (`mesh`)
+
+`mesh` manages the `mesh.homelabb.cc` reverse-proxy entries in the Caddy configuration on the-freezer. It lives in `src/cmd/mesh`, with mesh-specific logic (implied domain and SSH store) in `src/mesh` on top of the generic `src/hostcfg` core.
+
+### Install
+
+```bash
+cd src
+go build -o ../mesh ./cmd/mesh
+# or
+go install ./cmd/mesh
+```
+
+### Usage
+
+By default the CLI connects to `core@10.64.0.3` over SSH and operates on `/var/home/proxy/appdata/caddy/caddyfile.d/50-mesh.caddyfile`. Override the SSH target with `--host user@host` or `MESH_HOST`.
+
+```bash
+# List every mesh hostname and its upstream
+mesh service list
+
+# Add homeassistant -> http://10.8.20.2:8123
+mesh service add 10.8.20.2:8123 homeassistant
+
+# Show one block (a prefix or a full hostname works)
+mesh service show homeassistant
+
+# Change only the reverse_proxy dial
+mesh service edit homeassistant --upstream http://10.8.20.9:8123
+
+# Remove the block
+mesh service remove homeassistant
+```
+
+Upstreams may be `host`, `host:port`, `http://...` or `https://...`; a bare `host[:port]` is normalized to `http://host[:port]`. Names may be a prefix (`homeassistant`) or a full host (`homeassistant.mesh.homelabb.cc`); `.mesh.homelabb.cc` is implied.
+
+Every change is printed as a diff and needs confirmation. `--yes` applies it and `--dry-run` only previews. On apply the CLI:
+
+1. writes a dated backup next to the file (`50-mesh.caddyfile.bak-<timestamp>`),
+2. writes the new file,
+3. validates it with `caddy validate` inside the `systemd-caddy` container,
+4. restores the backup and reports the error if validation fails,
+5. reloads Caddy when the config is valid.
+
+It only ever changes the target block. Adding an existing hostname fails, and edit/remove fail when a name matches zero or more than one block.
+
+Use `--file <path>` to operate on a local copy instead of SSH (validation and reload are skipped in that mode):
+
+```bash
+mesh service list --file ./50-mesh.caddyfile
+mesh service edit notes --upstream 10.0.0.5:8080 --file ./50-mesh.caddyfile --dry-run
+```
+
+### Tests
+
+```bash
+cd src
+go test ./mesh/... ./cmd/mesh/...
+```
+
 ## 🔧 Development
 
 ### Project Structure
@@ -201,6 +294,10 @@ GOOS=darwin GOARCH=arm64 go build -o caddy-darwin-arm64 .
 ```
 ├── src/                    # Go source code
 │   ├── main.go            # Main entry point with plugin imports
+│   ├── hostcfg/           # Generic managed-host Caddyfile editing core
+│   ├── hostcmd/           # `caddy add-host` / `remove-host` subcommands
+│   ├── mesh/              # mesh.homelabb.cc wrapper and SSH store
+│   ├── cmd/mesh/          # standalone `mesh` CLI
 │   ├── go.mod             # Go module dependencies
 │   └── go.sum             # Dependency checksums
 ├── container/             # Container configurations
