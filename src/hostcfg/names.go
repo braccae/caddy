@@ -1,7 +1,7 @@
-// Package mesh manages mesh.homelabb.cc reverse-proxy entries in the Caddy
-// configuration used by the-freezer. It is independent of the Caddy build in
-// this repository so it can also be reused by a future web UI.
-package mesh
+// Package hostcfg manages reverse-proxy host blocks in a Caddyfile fragment.
+// It is independent of the Caddy build in this repository so it can be reused
+// by commands, tests and a future web UI.
+package hostcfg
 
 import (
 	"fmt"
@@ -11,30 +11,10 @@ import (
 	"strings"
 )
 
-// MeshDomain is the private DNS zone served by the mesh ingress.
-const MeshDomain = "mesh.homelabb.cc"
-
-// NormalizeName turns a service prefix or a full hostname into a full mesh
-// hostname. "homeassistant" and "homeassistant.mesh.homelabb.cc" both become
-// "homeassistant.mesh.homelabb.cc".
-func NormalizeName(name string) (string, error) {
-	host := canonicalHost(name)
-	if host == "" {
-		return "", fmt.Errorf("empty service name")
-	}
-	if host != MeshDomain && !strings.HasSuffix(host, "."+MeshDomain) {
-		host += "." + MeshDomain
-	}
-	if err := validateHostname(host); err != nil {
-		return "", fmt.Errorf("invalid service name %q: %w", name, err)
-	}
-	return host, nil
-}
-
-// canonicalHost lowercases a site address and strips a scheme, path, port and
+// CanonicalHost lowercases a site address and strips a scheme, path, port and
 // trailing dot so names from the Caddyfile and from the command line compare
 // equal.
-func canonicalHost(s string) string {
+func CanonicalHost(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
 	if i := strings.Index(s, "://"); i >= 0 {
 		s = s[i+3:]
@@ -47,6 +27,18 @@ func canonicalHost(s string) string {
 		s = host
 	}
 	return s
+}
+
+// NormalizeHost validates a full hostname and returns its canonical form.
+func NormalizeHost(host string) (string, error) {
+	h := CanonicalHost(host)
+	if h == "" {
+		return "", fmt.Errorf("empty hostname")
+	}
+	if err := validateHostname(h); err != nil {
+		return "", fmt.Errorf("invalid hostname %q: %w", host, err)
+	}
+	return h, nil
 }
 
 func validateHostname(host string) error {
@@ -75,7 +67,9 @@ func validateHostname(host string) error {
 }
 
 // NormalizeUpstream validates a reverse_proxy dial. A bare host or host:port
-// gets an http:// scheme; http:// and https:// URLs are kept as given.
+// gets an http:// scheme; http:// and https:// URLs are kept as given. A
+// future DNS/SRV resolver can be inserted here without touching the
+// Caddyfile editing code.
 func NormalizeUpstream(upstream string) (string, error) {
 	u := strings.TrimSpace(upstream)
 	if u == "" {
@@ -91,6 +85,9 @@ func NormalizeUpstream(upstream string) (string, error) {
 		}
 		if parsed.Host == "" || parsed.Hostname() == "" {
 			return "", fmt.Errorf("invalid upstream %q: missing host", upstream)
+		}
+		if strings.HasSuffix(parsed.Host, ":") {
+			return "", fmt.Errorf("invalid upstream %q: missing port after colon", upstream)
 		}
 		if port := parsed.Port(); port != "" {
 			if _, err := strconv.Atoi(port); err != nil {
@@ -108,6 +105,9 @@ func NormalizeUpstream(upstream string) (string, error) {
 	}
 	if parsed.Host == "" || parsed.Hostname() == "" {
 		return "", fmt.Errorf("invalid upstream %q: missing host", upstream)
+	}
+	if strings.HasSuffix(parsed.Host, ":") {
+		return "", fmt.Errorf("invalid upstream %q: missing port after colon", upstream)
 	}
 	if port := parsed.Port(); port != "" {
 		if _, err := strconv.Atoi(port); err != nil {

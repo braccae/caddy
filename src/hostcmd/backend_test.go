@@ -1,0 +1,88 @@
+package hostcmd
+
+import (
+	"bytes"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	_ "github.com/caddyserver/caddy/v2/caddyconfig/httpcaddyfile"
+	_ "github.com/caddyserver/caddy/v2/modules/caddyhttp/reverseproxy"
+)
+
+func TestDefaultBackendValidate(t *testing.T) {
+	dir := t.TempDir()
+	fragment := filepath.Join(dir, "60-managed.caddyfile")
+	if err := os.WriteFile(fragment, []byte("app.example.com {\n\treverse_proxy http://127.0.0.1:8080\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mainConfig := filepath.Join(dir, "Caddyfile")
+	content := "{\n\tadmin localhost:2019\n}\n\nimport " + fragment + "\n"
+	if err := os.WriteFile(mainConfig, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	configJSON, err := (DefaultBackend{}).Validate(mainConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(configJSON, []byte("app.example.com")) {
+		t.Errorf("adapted config does not contain the fragment's host:\n%s", configJSON)
+	}
+
+	if err := os.WriteFile(fragment, []byte("broken.example.com {\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (DefaultBackend{}).Validate(mainConfig); err == nil {
+		t.Error("validating a broken fragment did not fail")
+	}
+
+	if _, err := (DefaultBackend{}).Validate(""); err == nil {
+		t.Error("validating without a config file did not fail")
+	}
+}
+
+func TestDefaultBackendReload(t *testing.T) {
+	var gotPath, gotMethod, gotSource, gotAdapter string
+	var gotBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotMethod = r.URL.Path, r.Method
+		gotSource = r.Header.Get("Caddy-Config-Source-File")
+		gotAdapter = r.Header.Get("Caddy-Config-Source-Adapter")
+		gotBody, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	admin := strings.TrimPrefix(srv.URL, "http://")
+	payload := []byte(`{"apps":{}}`)
+	if err := (DefaultBackend{}).Reload(admin, "/etc/caddy/Caddyfile", payload); err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/load" || gotMethod != http.MethodPost {
+		t.Errorf("request = %s %s", gotMethod, gotPath)
+	}
+	if gotSource != "/etc/caddy/Caddyfile" || gotAdapter != "caddyfile" {
+		t.Errorf("source headers = %q/%q", gotSource, gotAdapter)
+	}
+	if !bytes.Equal(gotBody, payload) {
+		t.Errorf("body = %s", gotBody)
+	}
+}
+
+func TestDefaultBackendReloadError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "nope", http.StatusBadRequest)
+	}))
+	defer srv.Close()
+
+	admin := strings.TrimPrefix(srv.URL, "http://")
+	err := (DefaultBackend{}).Reload(admin, "/etc/caddy/Caddyfile", []byte(`{}`))
+	if err == nil || !strings.Contains(err.Error(), "400") {
+		t.Errorf("error = %v", err)
+	}
+}

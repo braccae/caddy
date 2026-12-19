@@ -1,9 +1,16 @@
-package mesh
+package hostcfg
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
+)
+
+// Sentinel errors for host lookups.
+var (
+	ErrNotFound  = errors.New("no matching host block")
+	ErrAmbiguous = errors.New("host block is ambiguous")
 )
 
 // File is a parsed Caddyfile. Editing methods return new file contents and
@@ -31,8 +38,8 @@ type Block struct {
 	ProxyCount int
 }
 
-// Service is one hostname and its upstream, as listed by Services.
-type Service struct {
+// Entry is one hostname and its upstream, as listed by Hosts.
+type Entry struct {
 	Hostname string
 	Upstream string
 }
@@ -294,7 +301,7 @@ func (f *File) find(host string) []*Block {
 	var matches []*Block
 	for i := range f.Blocks {
 		for _, name := range f.Blocks[i].Names {
-			if canonicalHost(name) == host {
+			if CanonicalHost(name) == host {
 				matches = append(matches, &f.Blocks[i])
 				break
 			}
@@ -303,40 +310,40 @@ func (f *File) find(host string) []*Block {
 	return matches
 }
 
-// Block returns the single block matching name. It fails when the name
+// Host returns the single block matching name. It fails when the name
 // matches no block or more than one.
-func (f *File) Block(name string) (*Block, error) {
-	host, err := NormalizeName(name)
+func (f *File) Host(name string) (*Block, error) {
+	host, err := NormalizeHost(name)
 	if err != nil {
 		return nil, err
 	}
 	matches := f.find(host)
 	switch len(matches) {
 	case 0:
-		return nil, fmt.Errorf("no service matches %s", host)
+		return nil, fmt.Errorf("%w: no block matches %s", ErrNotFound, host)
 	case 1:
 		return matches[0], nil
 	default:
-		return nil, fmt.Errorf("%s matches %d blocks; refusing to guess", host, len(matches))
+		return nil, fmt.Errorf("%w: %s matches %d blocks; refusing to guess", ErrAmbiguous, host, len(matches))
 	}
 }
 
-// Services lists every site address with its block's upstream.
-func (f *File) Services() []Service {
-	var services []Service
+// Hosts lists every site address with its block's upstream.
+func (f *File) Hosts() []Entry {
+	var entries []Entry
 	for i := range f.Blocks {
 		b := &f.Blocks[i]
 		for _, name := range b.Names {
-			services = append(services, Service{Hostname: canonicalHost(name), Upstream: b.Upstream})
+			entries = append(entries, Entry{Hostname: CanonicalHost(name), Upstream: b.Upstream})
 		}
 	}
-	return services
+	return entries
 }
 
-// AddService appends a new block for name in the style of the existing mesh
-// blocks. It refuses a hostname that is already present.
-func (f *File) AddService(name, upstream string) ([]byte, error) {
-	host, err := NormalizeName(name)
+// AddHost appends a new block for host with the given import snippets. It
+// refuses a hostname that is already present.
+func (f *File) AddHost(host, upstream string, imports []string) ([]byte, error) {
+	h, err := NormalizeHost(host)
 	if err != nil {
 		return nil, err
 	}
@@ -344,16 +351,34 @@ func (f *File) AddService(name, upstream string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if matches := f.find(host); len(matches) > 0 {
-		return nil, fmt.Errorf("service %s already exists", host)
+	if matches := f.find(h); len(matches) > 0 {
+		return nil, fmt.Errorf("host %s already exists", h)
 	}
-	return f.AppendBlock(host, dial), nil
+	return f.AppendBlock(h, dial, imports), nil
 }
 
-// AppendBlock appends a new site block, reusing the indentation and import
-// lines of the existing blocks.
-func (f *File) AppendBlock(host, upstream string) []byte {
-	indent, imports := f.blockStyle()
+// UpsertHost adds host, or updates only the upstream of its existing block.
+// Ambiguous duplicates are refused.
+func (f *File) UpsertHost(host, upstream string, imports []string) ([]byte, error) {
+	h, err := NormalizeHost(host)
+	if err != nil {
+		return nil, err
+	}
+	b, err := f.Host(h)
+	switch {
+	case err == nil:
+		return f.ReplaceUpstream(b, upstream)
+	case errors.Is(err, ErrNotFound):
+		return f.AddHost(h, upstream, imports)
+	default:
+		return nil, err
+	}
+}
+
+// AppendBlock appends a new site block with the given import snippets,
+// reusing the indentation of the existing blocks.
+func (f *File) AppendBlock(host, upstream string, imports []string) []byte {
+	indent := f.blockIndent()
 	var block strings.Builder
 	block.WriteString(host)
 	block.WriteString(" {\n")
@@ -379,41 +404,48 @@ func (f *File) AppendBlock(host, upstream string) []byte {
 	return append(out, block.String()...)
 }
 
-// blockStyle detects the indentation and import lines used by existing site
-// blocks so appended blocks look the same.
-func (f *File) blockStyle() (indent string, imports []string) {
-	indent = "\t"
+// ExistingImports returns the import lines used by the first block that has
+// any, before its reverse_proxy directive.
+func (f *File) ExistingImports() []string {
 	for i := range f.Blocks {
+		var imports []string
 		for _, rawLine := range bytes.Split(f.Blocks[i].Raw, []byte("\n")) {
-			s := string(rawLine)
-			trimmed := strings.TrimSpace(s)
-			if trimmed == "" {
-				continue
+			trimmed := strings.TrimSpace(string(rawLine))
+			if strings.HasPrefix(trimmed, "reverse_proxy") {
+				break
 			}
 			if strings.HasPrefix(trimmed, "import ") {
 				imports = append(imports, trimmed)
 			}
-			if strings.HasPrefix(trimmed, "reverse_proxy") {
-				break
-			}
-			if len(s) > 0 && (s[0] == ' ' || s[0] == '\t') {
-				indent = s[:len(s)-len(strings.TrimLeft(s, " \t"))]
-			}
 		}
 		if len(imports) > 0 {
-			break
+			return imports
 		}
 	}
-	if len(imports) == 0 {
-		imports = []string{"import mesh_tls"}
-	}
-	return indent, imports
+	return nil
 }
 
-// EditService replaces only the reverse_proxy dial of the block matching
+// blockIndent detects the indentation used inside existing site blocks.
+func (f *File) blockIndent() string {
+	for i := range f.Blocks {
+		for _, rawLine := range bytes.Split(f.Blocks[i].Raw, []byte("\n")) {
+			s := string(rawLine)
+			trimmed := strings.TrimSpace(s)
+			if trimmed == "" || strings.HasPrefix(trimmed, "reverse_proxy") {
+				continue
+			}
+			if len(s) > 0 && (s[0] == ' ' || s[0] == '\t') {
+				return s[:len(s)-len(strings.TrimLeft(s, " \t"))]
+			}
+		}
+	}
+	return "\t"
+}
+
+// EditHost replaces only the reverse_proxy dial of the block matching
 // name. Every other byte of the file is preserved.
-func (f *File) EditService(name, upstream string) ([]byte, error) {
-	b, err := f.Block(name)
+func (f *File) EditHost(name, upstream string) ([]byte, error) {
+	b, err := f.Host(name)
 	if err != nil {
 		return nil, err
 	}
@@ -443,9 +475,9 @@ func (f *File) ReplaceUpstream(b *Block, upstream string) ([]byte, error) {
 	return out, nil
 }
 
-// RemoveService deletes the block matching name and nothing else.
-func (f *File) RemoveService(name string) ([]byte, error) {
-	b, err := f.Block(name)
+// RemoveHost deletes the block matching name and nothing else.
+func (f *File) RemoveHost(name string) ([]byte, error) {
+	b, err := f.Host(name)
 	if err != nil {
 		return nil, err
 	}
@@ -460,9 +492,9 @@ func (f *File) RemoveBlock(b *Block) []byte {
 	return out
 }
 
-// ShowService returns the raw block matching name.
-func (f *File) ShowService(name string) ([]byte, error) {
-	b, err := f.Block(name)
+// ShowHost returns the raw block matching name.
+func (f *File) ShowHost(name string) ([]byte, error) {
+	b, err := f.Host(name)
 	if err != nil {
 		return nil, err
 	}

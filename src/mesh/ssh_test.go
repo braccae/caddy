@@ -4,9 +4,29 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+func loadFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "hostcfg", "testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func editNotes(old []byte) ([]byte, error) {
+	return Parse(old).EditService("notes", "10.0.0.9:9999")
+}
+
+func fixedNow() time.Time {
+	return time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+}
 
 type recordedCall struct {
 	stdin []byte

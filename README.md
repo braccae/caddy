@@ -194,9 +194,42 @@ GOOS=windows GOARCH=amd64 go build -o caddy-windows-amd64.exe .
 GOOS=darwin GOARCH=arm64 go build -o caddy-darwin-arm64 .
 ```
 
+## 🌐 Managed host commands (`add-host` / `remove-host`)
+
+The custom build registers two generic subcommands for maintaining reverse-proxy entries in a managed Caddyfile fragment:
+
+```bash
+# Add app.example.com -> http://10.0.0.5:8080
+caddy add-host 10.0.0.5:8080 app.example.com
+
+# Add a block that imports a TLS snippet (used by the-freezer's mesh setup)
+caddy add-host 10.8.20.2:8123 homeassistant.mesh.homelabb.cc --import mesh_tls
+
+# The host already exists: only its upstream is changed
+caddy add-host 10.8.20.9:8123 homeassistant.mesh.homelabb.cc
+
+# Remove a block
+caddy remove-host homeassistant.mesh.homelabb.cc
+
+# Preview the diff without writing anything
+caddy add-host 10.0.0.5:8080 app.example.com --dry-run
+```
+
+`<upstream>` may be `host`, `host:port`, `http://...` or `https://...`; a bare `host[:port]` becomes `http://host[:port]`. `<host>` is a full hostname - there is no implied suffix and no mesh-specific logic.
+
+Defaults:
+
+- `--file /caddyfile.d/60-managed.caddyfile` - the managed fragment being edited.
+- `--config /etc/caddy/$MODE.Caddyfile` (`dev` when `MODE` is unset; `CADDY_CONFIG` overrides) - the main Caddyfile used to adapt and validate the full configuration.
+- `--admin` - taken from the adapted config's admin listener, otherwise `localhost:2019`.
+
+Every change is shown as a diff and needs confirmation; `--yes` applies it and `--dry-run` only previews. Applying writes a dated backup next to the fragment, writes the new file, adapts and validates the full config in-process, restores the backup and reports the error if validation fails, and otherwise reloads the running instance through the admin API (`POST /load` with the adapted JSON). `--import <snippet>` is repeatable and only affects newly created blocks.
+
+The generic core is in `src/hostcfg` and the subcommands are in `src/hostcmd`, so both can be reused by a future web UI. The mesh CLI below is a thin wrapper around the same core.
+
 ## 🕸️ Mesh CLI (`mesh`)
 
-`mesh` manages the `mesh.homelabb.cc` reverse-proxy entries in the Caddy configuration on the-freezer. It lives in `src/cmd/mesh`, with reusable logic in `src/mesh`, and uses only the Go standard library.
+`mesh` manages the `mesh.homelabb.cc` reverse-proxy entries in the Caddy configuration on the-freezer. It lives in `src/cmd/mesh`, with mesh-specific logic (implied domain and SSH store) in `src/mesh` on top of the generic `src/hostcfg` core.
 
 ### Install
 
@@ -261,8 +294,10 @@ go test ./mesh/... ./cmd/mesh/...
 ```
 ├── src/                    # Go source code
 │   ├── main.go            # Main entry point with plugin imports
-│   ├── mesh/              # Reusable mesh CLI logic (parse, edit, apply)
-│   ├── cmd/mesh/          # `mesh` CLI entry point
+│   ├── hostcfg/           # Generic managed-host Caddyfile editing core
+│   ├── hostcmd/           # `caddy add-host` / `remove-host` subcommands
+│   ├── mesh/              # mesh.homelabb.cc wrapper and SSH store
+│   ├── cmd/mesh/          # standalone `mesh` CLI
 │   ├── go.mod             # Go module dependencies
 │   └── go.sum             # Dependency checksums
 ├── container/             # Container configurations

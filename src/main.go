@@ -31,6 +31,8 @@ package main
 import (
 	caddycmd "github.com/caddyserver/caddy/v2/cmd"
 
+	"caddy/hostcmd"
+
 	// Caddy Base
 	_ "github.com/caddyserver/caddy/v2/modules/standard"
 	// Essentials
@@ -55,5 +57,6 @@ import (
 )
 
 func main() {
+	hostcmd.Register()
 	caddycmd.Main()
 }

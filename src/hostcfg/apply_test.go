@@ -1,4 +1,4 @@
-package mesh
+package hostcfg
 
 import (
 	"bytes"
@@ -93,7 +93,7 @@ func (s *fakeStore) Reload(context.Context) (string, error) {
 }
 
 func editNotes(old []byte) ([]byte, error) {
-	return Parse(old).EditService("notes", "10.0.0.9:9999")
+	return Parse(old).EditHost("notes.mesh.homelabb.cc", "10.0.0.9:9999")
 }
 
 func TestApplySuccess(t *testing.T) {

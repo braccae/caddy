@@ -100,7 +100,7 @@ jobs:
       - run: go version
       - name: Test mesh CLI
         working-directory: src
-        run: go test ./mesh/... ./cmd/mesh/...
+        run: go test ./hostcfg/... ./hostcmd/... ./mesh/... ./cmd/mesh/...
       - name: Build
         working-directory: src
         run: |

@@ -16,7 +16,7 @@ func runCLI(t *testing.T, stdin string, args ...string) (code int, stdout, stder
 }
 
 func fixturePath() string {
-	return filepath.Join("..", "..", "mesh", "testdata", "50-mesh.caddyfile")
+	return filepath.Join("..", "..", "hostcfg", "testdata", "50-mesh.caddyfile")
 }
 
 func copyFixture(t *testing.T) string {

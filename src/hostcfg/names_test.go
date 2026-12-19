@@ -1,19 +1,18 @@
-package mesh
+package hostcfg
 
 import "testing"
 
-func TestNormalizeName(t *testing.T) {
+func TestNormalizeHost(t *testing.T) {
 	tests := []struct {
 		in      string
 		want    string
 		wantErr bool
 	}{
-		{in: "homeassistant", want: "homeassistant.mesh.homelabb.cc"},
-		{in: "homeassistant.mesh.homelabb.cc", want: "homeassistant.mesh.homelabb.cc"},
-		{in: "https://HomeAssistant.mesh.homelabb.cc/", want: "homeassistant.mesh.homelabb.cc"},
-		{in: "foo.bar", want: "foo.bar.mesh.homelabb.cc"},
-		{in: "mesh.homelabb.cc", want: "mesh.homelabb.cc"},
-		{in: " HomeAssistant ", want: "homeassistant.mesh.homelabb.cc"},
+		{in: "app.example.com", want: "app.example.com"},
+		{in: "https://App.Example.com/", want: "app.example.com"},
+		{in: "app.example.com:443", want: "app.example.com"},
+		{in: "single", want: "single"},
+		{in: " app.example.com ", want: "app.example.com"},
 		{in: "", wantErr: true},
 		{in: "bad_name", wantErr: true},
 		{in: "-bad", wantErr: true},
@@ -21,19 +20,19 @@ func TestNormalizeName(t *testing.T) {
 		{in: "a..b", wantErr: true},
 	}
 	for _, tt := range tests {
-		got, err := NormalizeName(tt.in)
+		got, err := NormalizeHost(tt.in)
 		if tt.wantErr {
 			if err == nil {
-				t.Errorf("NormalizeName(%q) = %q, want error", tt.in, got)
+				t.Errorf("NormalizeHost(%q) = %q, want error", tt.in, got)
 			}
 			continue
 		}
 		if err != nil {
-			t.Errorf("NormalizeName(%q): %v", tt.in, err)
+			t.Errorf("NormalizeHost(%q): %v", tt.in, err)
 			continue
 		}
 		if got != tt.want {
-			t.Errorf("NormalizeName(%q) = %q, want %q", tt.in, got, tt.want)
+			t.Errorf("NormalizeHost(%q) = %q, want %q", tt.in, got, tt.want)
 		}
 	}
 }
@@ -55,6 +54,7 @@ func TestNormalizeUpstream(t *testing.T) {
 		{in: "ftp://host", wantErr: true},
 		{in: "http://", wantErr: true},
 		{in: "host/path", wantErr: true},
+		{in: "host:", wantErr: true},
 	}
 	for _, tt := range tests {
 		got, err := NormalizeUpstream(tt.in)

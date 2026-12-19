@@ -1,4 +1,4 @@
-package mesh
+package hostcfg
 
 import (
 	"context"
@@ -12,6 +12,9 @@ import (
 // reload are not available, so Apply only writes the file and its backup.
 type LocalStore struct {
 	Path string
+	// CreateIfMissing makes Read treat a missing file as empty content, so a
+	// managed fragment can be created on first write.
+	CreateIfMissing bool
 }
 
 func (s *LocalStore) Describe() string { return s.Path }
@@ -22,6 +25,9 @@ func (s *LocalStore) Read(ctx context.Context) ([]byte, error) {
 	}
 	data, err := os.ReadFile(s.Path)
 	if err != nil {
+		if s.CreateIfMissing && errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
 		return nil, fmt.Errorf("read %s: %w", s.Path, err)
 	}
 	return data, nil

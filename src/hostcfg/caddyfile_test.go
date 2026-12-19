@@ -1,7 +1,8 @@
-package mesh
+package hostcfg
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,92 +47,124 @@ func TestParseSkipsNonSiteBlocks(t *testing.T) {
 	}
 }
 
-func TestServices(t *testing.T) {
+func TestHosts(t *testing.T) {
 	f := Parse(loadFixture(t, "50-mesh.caddyfile"))
-	got := f.Services()
-	want := []Service{
+	got := f.Hosts()
+	want := []Entry{
 		{Hostname: "notes.mesh.homelabb.cc", Upstream: "http://127.0.0.1:46549"},
 		{Hostname: "unifi.mesh.homelabb.cc", Upstream: "https://10.8.10.189:11443"},
 		{Hostname: "homeassistant.mesh.homelabb.cc", Upstream: "http://10.8.20.2:8123"},
 	}
 	if len(got) != len(want) {
-		t.Fatalf("got %d services, want %d: %v", len(got), len(want), got)
+		t.Fatalf("got %d entries, want %d: %v", len(got), len(want), got)
 	}
 	for i := range want {
 		if got[i] != want[i] {
-			t.Errorf("service %d = %+v, want %+v", i, got[i], want[i])
+			t.Errorf("entry %d = %+v, want %+v", i, got[i], want[i])
 		}
 	}
 }
 
-func TestBlockMatching(t *testing.T) {
+func TestHostMatching(t *testing.T) {
 	f := Parse(loadFixture(t, "50-mesh.caddyfile"))
-	for _, name := range []string{"homeassistant", "homeassistant.mesh.homelabb.cc", "HomeAssistant", "https://homeassistant.mesh.homelabb.cc/"} {
-		b, err := f.Block(name)
+	for _, name := range []string{
+		"homeassistant.mesh.homelabb.cc",
+		"HomeAssistant.Mesh.Homelabb.CC",
+		"https://homeassistant.mesh.homelabb.cc/",
+		"homeassistant.mesh.homelabb.cc:443",
+	} {
+		b, err := f.Host(name)
 		if err != nil {
-			t.Errorf("Block(%q): %v", name, err)
+			t.Errorf("Host(%q): %v", name, err)
 			continue
 		}
 		if b.Upstream != "http://10.8.20.2:8123" {
-			t.Errorf("Block(%q) upstream = %q", name, b.Upstream)
+			t.Errorf("Host(%q) upstream = %q", name, b.Upstream)
 		}
 	}
-	if _, err := f.Block("missing"); err == nil || !strings.Contains(err.Error(), "no service matches") {
-		t.Errorf("Block(missing) error = %v", err)
+	if _, err := f.Host("missing.example.com"); !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "no block matches") {
+		t.Errorf("Host(missing) error = %v", err)
 	}
 
 	dup := Parse(loadFixture(t, "duplicate.caddyfile"))
-	if _, err := dup.Block("dup"); err == nil || !strings.Contains(err.Error(), "matches 2 blocks") {
-		t.Errorf("Block(dup) error = %v", err)
+	if _, err := dup.Host("dup.mesh.homelabb.cc"); !errors.Is(err, ErrAmbiguous) || !strings.Contains(err.Error(), "matches 2 blocks") {
+		t.Errorf("Host(dup) error = %v", err)
 	}
 }
 
-func TestAddService(t *testing.T) {
+func TestAddHost(t *testing.T) {
 	f := Parse(loadFixture(t, "50-mesh.caddyfile"))
-	out, err := f.AddService("newservice", "10.0.0.5:8080")
+	out, err := f.AddHost("new.example.com", "10.0.0.5:8080", []string{"import tls_snippet"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.HasSuffix(out, []byte("newservice.mesh.homelabb.cc {\n\timport mesh_tls\n\treverse_proxy http://10.0.0.5:8080\n}\n")) {
+	if !bytes.HasSuffix(out, []byte("new.example.com {\n\timport tls_snippet\n\treverse_proxy http://10.0.0.5:8080\n}\n")) {
 		t.Errorf("unexpected appended block:\n%s", out)
 	}
-	if !bytes.Contains(out, []byte("\n\nnewservice.mesh.homelabb.cc {")) {
+	if !bytes.Contains(out, []byte("\n\nnew.example.com {")) {
 		t.Errorf("new block is not separated by a blank line:\n%s", out)
 	}
 	parsed := Parse(out)
 	if len(parsed.Blocks) != 4 {
 		t.Fatalf("got %d blocks after add, want 4", len(parsed.Blocks))
 	}
-	if b, err := parsed.Block("newservice"); err != nil || b.Upstream != "http://10.0.0.5:8080" {
+	if b, err := parsed.Host("new.example.com"); err != nil || b.Upstream != "http://10.0.0.5:8080" {
 		t.Errorf("new block = %+v, %v", b, err)
 	}
 
-	if _, err := f.AddService("homeassistant", "10.0.0.6"); err == nil || !strings.Contains(err.Error(), "already exists") {
-		t.Errorf("adding an existing service error = %v", err)
+	if _, err := f.AddHost("homeassistant.mesh.homelabb.cc", "10.0.0.6", nil); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Errorf("adding an existing host error = %v", err)
 	}
-	if _, err := f.AddService("bad_name", "10.0.0.6"); err == nil {
-		t.Error("adding an invalid name did not fail")
+	if _, err := f.AddHost("bad_name", "10.0.0.6", nil); err == nil {
+		t.Error("adding an invalid hostname did not fail")
 	}
-	if _, err := f.AddService("ok", "ftp://nope"); err == nil {
+	if _, err := f.AddHost("ok.example.com", "ftp://nope", nil); err == nil {
 		t.Error("adding an invalid upstream did not fail")
 	}
 }
 
-func TestAddKeepsFullHostnameAndScheme(t *testing.T) {
+func TestAddHostWithoutImports(t *testing.T) {
 	f := Parse(loadFixture(t, "50-mesh.caddyfile"))
-	out, err := f.AddService("full.mesh.homelabb.cc", "https://10.9.9.9:8443")
+	out, err := f.AddHost("plain.example.com", "https://10.9.9.9:8443", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(out, []byte("full.mesh.homelabb.cc {\n\timport mesh_tls\n\treverse_proxy https://10.9.9.9:8443\n}\n")) {
+	if !bytes.Contains(out, []byte("plain.example.com {\n\treverse_proxy https://10.9.9.9:8443\n}\n")) {
 		t.Errorf("unexpected appended block:\n%s", out)
 	}
 }
 
-func TestEditServiceOnlyChangesDial(t *testing.T) {
+func TestUpsertHost(t *testing.T) {
+	f := Parse(loadFixture(t, "50-mesh.caddyfile"))
+	fixture := loadFixture(t, "50-mesh.caddyfile")
+
+	updated, err := f.UpsertHost("notes.mesh.homelabb.cc", "10.0.0.9:9000", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := bytes.Replace(fixture, []byte("http://127.0.0.1:46549"), []byte("http://10.0.0.9:9000"), 1)
+	if !bytes.Equal(updated, want) {
+		t.Errorf("upsert changed more than the dial:\n--- got ---\n%s\n--- want ---\n%s", updated, want)
+	}
+
+	added, err := f.UpsertHost("brand-new.example.com", "10.0.0.1", []string{"import x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(added, []byte("brand-new.example.com {\n\timport x\n\treverse_proxy http://10.0.0.1\n}\n")) {
+		t.Errorf("upsert did not append the block:\n%s", added)
+	}
+
+	dup := Parse(loadFixture(t, "duplicate.caddyfile"))
+	if _, err := dup.UpsertHost("dup.mesh.homelabb.cc", "10.0.0.1", nil); !errors.Is(err, ErrAmbiguous) {
+		t.Errorf("upsert duplicate error = %v", err)
+	}
+}
+
+func TestEditHostOnlyChangesDial(t *testing.T) {
 	fixture := loadFixture(t, "50-mesh.caddyfile")
 	f := Parse(fixture)
-	out, err := f.EditService("homeassistant", "10.8.20.9:9000")
+	out, err := f.EditHost("homeassistant.mesh.homelabb.cc", "10.8.20.9:9000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,31 +174,31 @@ func TestEditServiceOnlyChangesDial(t *testing.T) {
 	}
 }
 
-func TestEditServiceErrors(t *testing.T) {
+func TestEditHostErrors(t *testing.T) {
 	f := Parse(loadFixture(t, "50-mesh.caddyfile"))
-	if _, err := f.EditService("missing", "10.0.0.1"); err == nil || !strings.Contains(err.Error(), "no service matches") {
+	if _, err := f.EditHost("missing.example.com", "10.0.0.1"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("edit missing error = %v", err)
 	}
 	dup := Parse(loadFixture(t, "duplicate.caddyfile"))
-	if _, err := dup.EditService("dup", "10.0.0.1"); err == nil || !strings.Contains(err.Error(), "matches 2 blocks") {
+	if _, err := dup.EditHost("dup.mesh.homelabb.cc", "10.0.0.1"); !errors.Is(err, ErrAmbiguous) {
 		t.Errorf("edit duplicate error = %v", err)
 	}
 	odd := Parse(loadFixture(t, "odd.caddyfile"))
-	if _, err := odd.EditService("health", "10.0.0.1"); err == nil || !strings.Contains(err.Error(), "no reverse_proxy") {
+	if _, err := odd.EditHost("health.mesh.homelabb.cc", "10.0.0.1"); err == nil || !strings.Contains(err.Error(), "no reverse_proxy") {
 		t.Errorf("edit block without reverse_proxy error = %v", err)
 	}
 }
 
 func TestOneLineBlock(t *testing.T) {
 	f := Parse(loadFixture(t, "odd.caddyfile"))
-	b, err := f.Block("one")
+	b, err := f.Host("one.mesh.homelabb.cc")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if b.Upstream != "http://10.0.0.3:9000" {
 		t.Errorf("upstream = %q", b.Upstream)
 	}
-	out, err := f.EditService("one", "https://10.0.0.4:9443")
+	out, err := f.EditHost("one.mesh.homelabb.cc", "https://10.0.0.4:9443")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,15 +207,15 @@ func TestOneLineBlock(t *testing.T) {
 	}
 }
 
-func TestRemoveServiceOnlyRemovesBlock(t *testing.T) {
+func TestRemoveHostOnlyRemovesBlock(t *testing.T) {
 	fixture := loadFixture(t, "50-mesh.caddyfile")
 	f := Parse(fixture)
-	b, err := f.Block("unifi")
+	b, err := f.Host("unifi.mesh.homelabb.cc")
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := append(append([]byte{}, fixture[:b.Start]...), fixture[b.End:]...)
-	out, err := f.RemoveService("unifi")
+	out, err := f.RemoveHost("unifi.mesh.homelabb.cc")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,20 +225,28 @@ func TestRemoveServiceOnlyRemovesBlock(t *testing.T) {
 	if bytes.Contains(out, []byte("unifi.mesh.homelabb.cc")) {
 		t.Error("removed block is still present")
 	}
-	if _, err := f.RemoveService("missing"); err == nil {
-		t.Error("removing a missing service did not fail")
+	if _, err := f.RemoveHost("missing.example.com"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("removing a missing host error = %v", err)
 	}
 }
 
-func TestShowService(t *testing.T) {
+func TestShowHost(t *testing.T) {
 	f := Parse(loadFixture(t, "50-mesh.caddyfile"))
-	raw, err := f.ShowService("notes")
+	raw, err := f.ShowHost("notes.mesh.homelabb.cc")
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := "notes.mesh.homelabb.cc {\n\timport mesh_tls\n\treverse_proxy http://127.0.0.1:46549\n}\n"
 	if string(raw) != want {
-		t.Errorf("ShowService = %q, want %q", raw, want)
+		t.Errorf("ShowHost = %q, want %q", raw, want)
+	}
+}
+
+func TestExistingImports(t *testing.T) {
+	f := Parse(loadFixture(t, "50-mesh.caddyfile"))
+	got := f.ExistingImports()
+	if len(got) != 1 || got[0] != "import mesh_tls" {
+		t.Errorf("ExistingImports = %v", got)
 	}
 }
 
