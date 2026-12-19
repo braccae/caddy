@@ -194,6 +194,66 @@ GOOS=windows GOARCH=amd64 go build -o caddy-windows-amd64.exe .
 GOOS=darwin GOARCH=arm64 go build -o caddy-darwin-arm64 .
 ```
 
+## 🕸️ Mesh CLI (`mesh`)
+
+`mesh` manages the `mesh.homelabb.cc` reverse-proxy entries in the Caddy configuration on the-freezer. It lives in `src/cmd/mesh`, with reusable logic in `src/mesh`, and uses only the Go standard library.
+
+### Install
+
+```bash
+cd src
+go build -o ../mesh ./cmd/mesh
+# or
+go install ./cmd/mesh
+```
+
+### Usage
+
+By default the CLI connects to `core@10.64.0.3` over SSH and operates on `/var/home/proxy/appdata/caddy/caddyfile.d/50-mesh.caddyfile`. Override the SSH target with `--host user@host` or `MESH_HOST`.
+
+```bash
+# List every mesh hostname and its upstream
+mesh service list
+
+# Add homeassistant -> http://10.8.20.2:8123
+mesh service add 10.8.20.2:8123 homeassistant
+
+# Show one block (a prefix or a full hostname works)
+mesh service show homeassistant
+
+# Change only the reverse_proxy dial
+mesh service edit homeassistant --upstream http://10.8.20.9:8123
+
+# Remove the block
+mesh service remove homeassistant
+```
+
+Upstreams may be `host`, `host:port`, `http://...` or `https://...`; a bare `host[:port]` is normalized to `http://host[:port]`. Names may be a prefix (`homeassistant`) or a full host (`homeassistant.mesh.homelabb.cc`); `.mesh.homelabb.cc` is implied.
+
+Every change is printed as a diff and needs confirmation. `--yes` applies it and `--dry-run` only previews. On apply the CLI:
+
+1. writes a dated backup next to the file (`50-mesh.caddyfile.bak-<timestamp>`),
+2. writes the new file,
+3. validates it with `caddy validate` inside the `systemd-caddy` container,
+4. restores the backup and reports the error if validation fails,
+5. reloads Caddy when the config is valid.
+
+It only ever changes the target block. Adding an existing hostname fails, and edit/remove fail when a name matches zero or more than one block.
+
+Use `--file <path>` to operate on a local copy instead of SSH (validation and reload are skipped in that mode):
+
+```bash
+mesh service list --file ./50-mesh.caddyfile
+mesh service edit notes --upstream 10.0.0.5:8080 --file ./50-mesh.caddyfile --dry-run
+```
+
+### Tests
+
+```bash
+cd src
+go test ./mesh/... ./cmd/mesh/...
+```
+
 ## 🔧 Development
 
 ### Project Structure
@@ -201,6 +261,8 @@ GOOS=darwin GOARCH=arm64 go build -o caddy-darwin-arm64 .
 ```
 ├── src/                    # Go source code
 │   ├── main.go            # Main entry point with plugin imports
+│   ├── mesh/              # Reusable mesh CLI logic (parse, edit, apply)
+│   ├── cmd/mesh/          # `mesh` CLI entry point
 │   ├── go.mod             # Go module dependencies
 │   └── go.sum             # Dependency checksums
 ├── container/             # Container configurations

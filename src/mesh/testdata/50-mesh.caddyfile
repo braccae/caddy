@@ -1,0 +1,34 @@
+# Mesh-exposed services (test fixture).
+
+(mesh_tls) {
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+		resolvers 1.1.1.1 8.8.8.8
+	}
+}
+
+notes.mesh.homelabb.cc {
+	import mesh_tls
+	reverse_proxy http://127.0.0.1:46549
+}
+
+unifi.mesh.homelabb.cc {
+	import mesh_tls
+	log
+	reverse_proxy https://10.8.10.189:11443 {
+		header_up Host {http.request.host}
+		transport http {
+			versions 1.1
+			tls_insecure_skip_verify
+		}
+	}
+}
+
+homeassistant.mesh.homelabb.cc {
+	import mesh_tls
+	reverse_proxy http://10.8.20.2:8123 {
+		header_up -X-Forwarded-For
+		header_up -X-Forwarded-Proto
+		header_up -X-Forwarded-Host
+	}
+}
