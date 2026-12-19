@@ -5,9 +5,11 @@ package hostcmd
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -172,6 +174,7 @@ type managedStore struct {
 	configFile string
 	admin      string
 	configJSON []byte
+	validated  bool
 }
 
 func newManagedStore(opts Options, backend Backend) *managedStore {
@@ -183,16 +186,37 @@ func newManagedStore(opts Options, backend Backend) *managedStore {
 	}
 }
 
-func (s *managedStore) Validate(ctx context.Context) (string, error) {
+// ValidateCandidate adapts and validates the full config against the proposed
+// fragment without touching the live file.
+func (s *managedStore) ValidateCandidate(ctx context.Context, candidate []byte) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	configJSON, err := s.backend.Validate(s.configFile)
+	body, cleanup, err := stageConfig(s.configFile, s.Path, candidate)
+	if err != nil {
+		return "", err
+	}
+	defer cleanup()
+	configJSON, err := s.backend.Validate(s.configFile, body)
 	if err != nil {
 		return "", fmt.Errorf("validating %s: %w", s.configFile, err)
 	}
 	s.configJSON = configJSON
+	s.validated = true
 	return "OK", nil
+}
+
+// Validate validates the live fragment. Apply normally calls
+// ValidateCandidate before writing, so this is only a fallback.
+func (s *managedStore) Validate(ctx context.Context) (string, error) {
+	if s.validated {
+		return "OK", nil
+	}
+	data, err := s.LocalStore.Read(ctx)
+	if err != nil {
+		return "", err
+	}
+	return s.ValidateCandidate(ctx, data)
 }
 
 func (s *managedStore) Reload(ctx context.Context) (string, error) {
@@ -203,10 +227,27 @@ func (s *managedStore) Reload(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("determining admin API address: %w", err)
 	}
+	// Caddy starts the new config before swapping the running one, so a failed
+	// /load keeps the old config; no need to reload an unchanged config.
+	if running, err := s.backend.RunningConfig(adminAddr); err == nil && configEqual(running, s.configJSON) {
+		return adminAddr + " (config unchanged; reload skipped)", nil
+	}
 	if err := s.backend.Reload(adminAddr, s.configFile, s.configJSON); err != nil {
 		return adminAddr, fmt.Errorf("reloading via %s: %w", adminAddr, err)
 	}
 	return adminAddr, nil
+}
+
+// configEqual compares two JSON configs semantically.
+func configEqual(a, b []byte) bool {
+	var av, bv any
+	if err := json.Unmarshal(a, &av); err != nil {
+		return false
+	}
+	if err := json.Unmarshal(b, &bv); err != nil {
+		return false
+	}
+	return reflect.DeepEqual(av, bv)
 }
 
 var registerOnce sync.Once

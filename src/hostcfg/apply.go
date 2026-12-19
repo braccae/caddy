@@ -28,6 +28,14 @@ type Store interface {
 	Reload(ctx context.Context) (output string, err error)
 }
 
+// CandidateValidator is an optional Store capability: it validates proposed
+// contents before they replace the live file. It must not modify the live
+// file, and the Store's Write must replace the file atomically, so a crash can
+// never leave an invalid file behind.
+type CandidateValidator interface {
+	ValidateCandidate(ctx context.Context, candidate []byte) (output string, err error)
+}
+
 // ApplyOptions controls Apply.
 type ApplyOptions struct {
 	Yes     bool
@@ -90,6 +98,17 @@ func Apply(ctx context.Context, store Store, mutate func([]byte) ([]byte, error)
 		}
 	}
 
+	// Validate the candidate before it replaces the live file when the store
+	// supports it; a failed validation then leaves the live file untouched.
+	if cv, ok := store.(CandidateValidator); ok {
+		validation, err := cv.ValidateCandidate(ctx, newData)
+		if err != nil {
+			return res, fmt.Errorf("validation failed: %w", err)
+		}
+		res.Validated = true
+		res.ValidationOutput = validation
+	}
+
 	// Refuse to overwrite a file that changed after it was read.
 	current, err := store.Read(ctx)
 	if err != nil {
@@ -113,24 +132,26 @@ func Apply(ctx context.Context, store Store, mutate func([]byte) ([]byte, error)
 	}
 	res.Applied = true
 
-	validation, err := store.Validate(ctx)
-	switch {
-	case errors.Is(err, ErrUnsupported):
-		// Nothing to validate against in local file mode.
-		return res, nil
-	case err != nil:
+	if !res.Validated {
+		validation, err := store.Validate(ctx)
+		switch {
+		case errors.Is(err, ErrUnsupported):
+			// Nothing to validate against in local file mode.
+			return res, nil
+		case err != nil:
+			res.ValidationOutput = validation
+			detail := strings.TrimSpace(validation)
+			if restoreErr := store.Restore(ctx, backup); restoreErr != nil {
+				return res, fmt.Errorf("validation failed: %w: %s (restoring %s also failed: %v)", err, detail, backup, restoreErr)
+			}
+			if detail != "" {
+				return res, fmt.Errorf("validation failed: %w: %s (restored %s)", err, detail, backup)
+			}
+			return res, fmt.Errorf("validation failed: %w (restored %s)", err, backup)
+		}
+		res.Validated = true
 		res.ValidationOutput = validation
-		detail := strings.TrimSpace(validation)
-		if restoreErr := store.Restore(ctx, backup); restoreErr != nil {
-			return res, fmt.Errorf("validation failed: %w: %s (restoring %s also failed: %v)", err, detail, backup, restoreErr)
-		}
-		if detail != "" {
-			return res, fmt.Errorf("validation failed: %w: %s (restored %s)", err, detail, backup)
-		}
-		return res, fmt.Errorf("validation failed: %w (restored %s)", err, backup)
 	}
-	res.Validated = true
-	res.ValidationOutput = validation
 
 	reload, err := store.Reload(ctx)
 	switch {

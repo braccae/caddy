@@ -3,11 +3,13 @@ package hostcmd
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 
 	"github.com/caddyserver/caddy/v2"
+	"github.com/caddyserver/caddy/v2/caddyconfig"
 	caddycmd "github.com/caddyserver/caddy/v2/cmd"
 )
 
@@ -27,9 +29,11 @@ func DefaultConfigPath() string {
 // Backend adapts and validates the full Caddy config and reloads a running
 // instance. It is an interface so command tests do not need a real Caddy.
 type Backend interface {
-	// Validate adapts configFile with the caddyfile adapter, validates the
-	// result in-process and returns the adapted JSON.
-	Validate(configFile string) ([]byte, error)
+	// Validate adapts the Caddyfile in configBody (or configFile when body is
+	// nil), validates the result in-process and returns the adapted JSON.
+	Validate(configFile string, configBody []byte) ([]byte, error)
+	// RunningConfig returns the config the admin API is currently running.
+	RunningConfig(adminAddr string) ([]byte, error)
 	// Reload posts the adapted JSON to the admin API.
 	Reload(adminAddr, configFile string, configJSON []byte) error
 }
@@ -37,16 +41,24 @@ type Backend interface {
 // DefaultBackend uses the Caddy instance this command is compiled into.
 type DefaultBackend struct{}
 
-func (DefaultBackend) Validate(configFile string) ([]byte, error) {
+func (DefaultBackend) Validate(configFile string, configBody []byte) ([]byte, error) {
 	if configFile == "" {
 		return nil, fmt.Errorf("no main config file (use --config)")
 	}
-	config, _, _, err := caddycmd.LoadConfig(configFile, "caddyfile")
+	if configBody == nil {
+		body, err := os.ReadFile(configFile)
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", configFile, err)
+		}
+		configBody = body
+	}
+	adapter := caddyconfig.GetAdapter("caddyfile")
+	if adapter == nil {
+		return nil, fmt.Errorf("caddyfile adapter is not registered")
+	}
+	config, _, err := adapter.Adapt(configBody, map[string]any{"filename": configFile})
 	if err != nil {
 		return nil, err
-	}
-	if len(config) == 0 {
-		return nil, fmt.Errorf("no config loaded from %s", configFile)
 	}
 	// Validate the cleaned config but keep the original (with @id metadata)
 	// for the admin API reload.
@@ -59,6 +71,15 @@ func (DefaultBackend) Validate(configFile string) ([]byte, error) {
 		return nil, err
 	}
 	return config, nil
+}
+
+func (DefaultBackend) RunningConfig(adminAddr string) ([]byte, error) {
+	resp, err := caddycmd.AdminAPIRequest(adminAddr, http.MethodGet, "/config/", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	return io.ReadAll(resp.Body)
 }
 
 func (DefaultBackend) Reload(adminAddr, configFile string, configJSON []byte) error {

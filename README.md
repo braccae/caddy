@@ -223,7 +223,7 @@ Defaults:
 - `--config /etc/caddy/$MODE.Caddyfile` (`dev` when `MODE` is unset; `CADDY_CONFIG` overrides) - the main Caddyfile used to adapt and validate the full configuration.
 - `--admin` - taken from the adapted config's admin listener, otherwise `localhost:2019`.
 
-Every change is shown as a diff and needs confirmation; `--yes` applies it and `--dry-run` only previews. Applying writes a dated backup next to the fragment, writes the new file, adapts and validates the full config in-process, restores the backup and reports the error if validation fails, and otherwise reloads the running instance through the admin API (`POST /load` with the adapted JSON). `--import <snippet>` is repeatable and only affects newly created blocks.
+Every change is shown as a diff and needs confirmation; `--yes` applies it and `--dry-run` only previews. Applying first adapts and validates the full config against a staged candidate fragment, so the live fragment is never replaced by an invalid config; only then does it write a dated backup and atomically replace the fragment. On success it reloads the running instance through the admin API (`POST /load` with the adapted JSON), skipping the reload when the adapted config already matches the running one. `--import <snippet>` is repeatable and only affects newly created blocks.
 
 The generic core is in `src/hostcfg` and the subcommands are in `src/hostcmd`, so both can be reused by a future web UI. The mesh CLI below is a thin wrapper around the same core.
 

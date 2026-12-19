@@ -256,6 +256,71 @@ func TestApplyMutateError(t *testing.T) {
 	}
 }
 
+type candidateStore struct {
+	*fakeStore
+	candidateCalls        int
+	candidateErr          error
+	candidateData         []byte
+	wroteBeforeValidation bool
+}
+
+func (s *candidateStore) ValidateCandidate(_ context.Context, candidate []byte) (string, error) {
+	s.candidateCalls++
+	s.candidateData = append([]byte{}, candidate...)
+	if len(s.writes) > 0 {
+		s.wroteBeforeValidation = true
+	}
+	if s.candidateErr != nil {
+		return "", s.candidateErr
+	}
+	return "candidate ok", nil
+}
+
+func TestApplyValidatesCandidateBeforeWriting(t *testing.T) {
+	fixture := loadFixture(t, "50-mesh.caddyfile")
+	store := &candidateStore{fakeStore: &fakeStore{data: fixture}}
+	res, err := Apply(context.Background(), store, editNotes, ApplyOptions{Yes: true, Now: fixedNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.candidateCalls != 1 {
+		t.Errorf("candidateCalls = %d, want 1", store.candidateCalls)
+	}
+	if store.wroteBeforeValidation {
+		t.Error("file was written before candidate validation")
+	}
+	if len(store.writes) != 1 {
+		t.Errorf("writes = %d, want 1", len(store.writes))
+	}
+	if store.validationRuns != 0 {
+		t.Errorf("post-write validation ran %d times, want 0", store.validationRuns)
+	}
+	if !res.Validated || !res.Applied || !res.Reloaded {
+		t.Errorf("result = %+v", res)
+	}
+}
+
+func TestApplyCandidateValidationFailureLeavesFileUntouched(t *testing.T) {
+	fixture := loadFixture(t, "50-mesh.caddyfile")
+	store := &candidateStore{
+		fakeStore:    &fakeStore{data: fixture},
+		candidateErr: errors.New("candidate is invalid"),
+	}
+	_, err := Apply(context.Background(), store, editNotes, ApplyOptions{Yes: true, Now: fixedNow})
+	if err == nil || !strings.Contains(err.Error(), "candidate is invalid") {
+		t.Fatalf("error = %v", err)
+	}
+	if len(store.writes) != 0 {
+		t.Error("candidate failure still wrote the file")
+	}
+	if len(store.restores) != 0 {
+		t.Error("candidate failure needed a restore")
+	}
+	if !bytes.Equal(store.data, fixture) {
+		t.Error("candidate failure changed the file")
+	}
+}
+
 func TestLocalStoreApply(t *testing.T) {
 	fixture := loadFixture(t, "50-mesh.caddyfile")
 	dir := t.TempDir()

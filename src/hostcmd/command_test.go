@@ -36,11 +36,17 @@ func writeFixture(t *testing.T) string {
 	return path
 }
 
-func newOptions(file string) (Options, *bytes.Buffer) {
+func newOptions(t *testing.T, file string) (Options, *bytes.Buffer) {
+	t.Helper()
+	mainConfig := filepath.Join(t.TempDir(), "Caddyfile")
+	body := "{\n\tadmin localhost:2019\n}\n\nimport " + file + "\n"
+	if err := os.WriteFile(mainConfig, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	var out bytes.Buffer
 	return Options{
 		File:   file,
-		Config: "/tmp/main.Caddyfile",
+		Config: mainConfig,
 		Yes:    true,
 		Now:    fixedNow,
 		Out:    &out,
@@ -55,15 +61,23 @@ type reloadCall struct {
 }
 
 type fakeBackend struct {
-	validateErr error
-	reloadErr   error
-	configJSON  []byte
-	validated   []string
-	reloads     []reloadCall
+	validateErr   error
+	reloadErr     error
+	runningErr    error
+	configJSON    []byte
+	runningConfig []byte
+	onValidate    func(configFile string, body []byte)
+	validated     []string
+	stagedBodies  [][]byte
+	reloads       []reloadCall
 }
 
-func (b *fakeBackend) Validate(configFile string) ([]byte, error) {
+func (b *fakeBackend) Validate(configFile string, body []byte) ([]byte, error) {
 	b.validated = append(b.validated, configFile)
+	b.stagedBodies = append(b.stagedBodies, append([]byte{}, body...))
+	if b.onValidate != nil {
+		b.onValidate(configFile, body)
+	}
 	if b.validateErr != nil {
 		return nil, b.validateErr
 	}
@@ -73,6 +87,13 @@ func (b *fakeBackend) Validate(configFile string) ([]byte, error) {
 	return []byte(`{}`), nil
 }
 
+func (b *fakeBackend) RunningConfig(string) ([]byte, error) {
+	if b.runningErr != nil {
+		return nil, b.runningErr
+	}
+	return b.runningConfig, nil
+}
+
 func (b *fakeBackend) Reload(admin, configFile string, configJSON []byte) error {
 	b.reloads = append(b.reloads, reloadCall{admin: admin, configFile: configFile, configJSON: append([]byte{}, configJSON...)})
 	return b.reloadErr
@@ -80,7 +101,7 @@ func (b *fakeBackend) Reload(admin, configFile string, configJSON []byte) error 
 
 func TestAddHostCreatesFragment(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "60-managed.caddyfile")
-	opts, out := newOptions(file)
+	opts, out := newOptions(t, file)
 	opts.Imports = []string{"tls_snippet"}
 	backend := &fakeBackend{}
 	if err := AddHost(context.Background(), "app.example.com", "10.0.0.1:8080", opts, backend); err != nil {
@@ -94,7 +115,7 @@ func TestAddHostCreatesFragment(t *testing.T) {
 	if string(data) != want {
 		t.Errorf("fragment = %q, want %q", data, want)
 	}
-	if len(backend.validated) != 1 || backend.validated[0] != "/tmp/main.Caddyfile" {
+	if len(backend.validated) != 1 || backend.validated[0] != opts.Config {
 		t.Errorf("validated = %v", backend.validated)
 	}
 	if len(backend.reloads) != 1 || backend.reloads[0].admin != "localhost:2019" {
@@ -108,7 +129,7 @@ func TestAddHostCreatesFragment(t *testing.T) {
 func TestAddHostUpdatesExistingBlock(t *testing.T) {
 	file := writeFixture(t)
 	fixture := loadFixture(t)
-	opts, _ := newOptions(file)
+	opts, _ := newOptions(t, file)
 	backend := &fakeBackend{}
 	if err := AddHost(context.Background(), "notes.mesh.homelabb.cc", "10.0.0.9:9000", opts, backend); err != nil {
 		t.Fatal(err)
@@ -132,7 +153,7 @@ func TestAddHostRefusesAmbiguousDuplicate(t *testing.T) {
 	if err := os.WriteFile(file, dup, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	opts, _ := newOptions(file)
+	opts, _ := newOptions(t, file)
 	backend := &fakeBackend{}
 	err = AddHost(context.Background(), "dup.mesh.homelabb.cc", "10.0.0.1", opts, backend)
 	if err == nil || !strings.Contains(err.Error(), "matches 2 blocks") {
@@ -150,7 +171,7 @@ func TestAddHostRefusesAmbiguousDuplicate(t *testing.T) {
 func TestAddHostDryRun(t *testing.T) {
 	file := writeFixture(t)
 	before, _ := os.ReadFile(file)
-	opts, out := newOptions(file)
+	opts, out := newOptions(t, file)
 	opts.DryRun = true
 	if err := AddHost(context.Background(), "new.example.com", "10.0.0.1", opts, &fakeBackend{}); err != nil {
 		t.Fatal(err)
@@ -171,7 +192,7 @@ func TestAddHostDryRun(t *testing.T) {
 func TestAddHostDeclined(t *testing.T) {
 	file := writeFixture(t)
 	before, _ := os.ReadFile(file)
-	opts, out := newOptions(file)
+	opts, out := newOptions(t, file)
 	opts.Yes = false
 	opts.In = strings.NewReader("n\n")
 	if err := AddHost(context.Background(), "new.example.com", "10.0.0.1", opts, &fakeBackend{}); err != nil {
@@ -186,10 +207,10 @@ func TestAddHostDeclined(t *testing.T) {
 	}
 }
 
-func TestAddHostValidationFailureRestoresBackup(t *testing.T) {
+func TestAddHostValidationFailureLeavesFileUntouched(t *testing.T) {
 	file := writeFixture(t)
 	fixture := loadFixture(t)
-	opts, _ := newOptions(file)
+	opts, _ := newOptions(t, file)
 	backend := &fakeBackend{validateErr: errors.New("bad config")}
 	err := AddHost(context.Background(), "new.example.com", "10.0.0.1", opts, backend)
 	if err == nil || !strings.Contains(err.Error(), "validating") || !strings.Contains(err.Error(), "bad config") {
@@ -197,11 +218,11 @@ func TestAddHostValidationFailureRestoresBackup(t *testing.T) {
 	}
 	after, _ := os.ReadFile(file)
 	if !bytes.Equal(after, fixture) {
-		t.Error("fragment was not restored after a validation failure")
+		t.Error("fragment changed after a validation failure")
 	}
 	backups, _ := filepath.Glob(file + ".bak-*")
-	if len(backups) != 1 {
-		t.Errorf("backups = %v, want one", backups)
+	if len(backups) != 0 {
+		t.Errorf("backups = %v, want none", backups)
 	}
 	if len(backend.reloads) != 0 {
 		t.Error("reload ran after a failed validation")
@@ -210,7 +231,7 @@ func TestAddHostValidationFailureRestoresBackup(t *testing.T) {
 
 func TestAddHostReloadFailureKeepsChange(t *testing.T) {
 	file := writeFixture(t)
-	opts, _ := newOptions(file)
+	opts, _ := newOptions(t, file)
 	backend := &fakeBackend{reloadErr: errors.New("caddy is down")}
 	err := AddHost(context.Background(), "new.example.com", "10.0.0.1", opts, backend)
 	if err == nil || !strings.Contains(err.Error(), "reloading via") || !strings.Contains(err.Error(), "caddy is down") {
@@ -224,7 +245,7 @@ func TestAddHostReloadFailureKeepsChange(t *testing.T) {
 
 func TestAddHostAdminOverride(t *testing.T) {
 	file := writeFixture(t)
-	opts, _ := newOptions(file)
+	opts, _ := newOptions(t, file)
 	opts.Admin = "localhost:2020"
 	backend := &fakeBackend{}
 	if err := AddHost(context.Background(), "new.example.com", "10.0.0.1", opts, backend); err != nil {
@@ -237,7 +258,7 @@ func TestAddHostAdminOverride(t *testing.T) {
 
 func TestRemoveHost(t *testing.T) {
 	file := writeFixture(t)
-	opts, _ := newOptions(file)
+	opts, _ := newOptions(t, file)
 	backend := &fakeBackend{}
 	if err := RemoveHost(context.Background(), "notes.mesh.homelabb.cc", opts, backend); err != nil {
 		t.Fatal(err)
@@ -257,7 +278,7 @@ func TestRemoveHost(t *testing.T) {
 func TestRemoveHostMissing(t *testing.T) {
 	file := writeFixture(t)
 	before, _ := os.ReadFile(file)
-	opts, _ := newOptions(file)
+	opts, _ := newOptions(t, file)
 	err := RemoveHost(context.Background(), "missing.example.com", opts, &fakeBackend{})
 	if err == nil || !strings.Contains(err.Error(), "no block matches") {
 		t.Fatalf("error = %v", err)
@@ -265,6 +286,81 @@ func TestRemoveHostMissing(t *testing.T) {
 	after, _ := os.ReadFile(file)
 	if !bytes.Equal(before, after) {
 		t.Error("file changed after a failed remove")
+	}
+}
+
+func TestAddHostValidatesCandidateBeforeWriting(t *testing.T) {
+	file := writeFixture(t)
+	fixture := loadFixture(t)
+	opts, _ := newOptions(t, file)
+	backend := &fakeBackend{}
+	var candidatePath string
+	var candidateData []byte
+	backend.onValidate = func(_ string, body []byte) {
+		live, err := os.ReadFile(file)
+		if err != nil || !bytes.Equal(live, fixture) {
+			t.Errorf("live fragment changed before validation: %v", err)
+		}
+		candidatePath = stagedImportPath(t, body)
+		if candidatePath == file {
+			t.Errorf("staged config still imports the live fragment")
+		}
+		candidateData, err = os.ReadFile(candidatePath)
+		if err != nil {
+			t.Errorf("read candidate: %v", err)
+		}
+	}
+	if err := AddHost(context.Background(), "new.example.com", "10.0.0.1", opts, backend); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(candidateData, []byte("new.example.com")) {
+		t.Errorf("candidate = %s", candidateData)
+	}
+	if _, err := os.Stat(candidatePath); !os.IsNotExist(err) {
+		t.Errorf("candidate %s was not cleaned up: %v", candidatePath, err)
+	}
+}
+
+func stagedImportPath(t *testing.T, body []byte) string {
+	t.Helper()
+	for _, line := range strings.Split(string(body), "\n") {
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) >= 2 && fields[0] == "import" {
+			return fields[1]
+		}
+	}
+	t.Fatalf("no import in staged config:\n%s", body)
+	return ""
+}
+
+func TestAddHostSkipsUnchangedReload(t *testing.T) {
+	file := writeFixture(t)
+	opts, out := newOptions(t, file)
+	payload := []byte(`{"apps":{}}`)
+	backend := &fakeBackend{configJSON: payload, runningConfig: payload}
+	if err := AddHost(context.Background(), "notes.mesh.homelabb.cc", "10.0.0.9:9000", opts, backend); err != nil {
+		t.Fatal(err)
+	}
+	if len(backend.reloads) != 0 {
+		t.Errorf("reloads = %+v, want none", backend.reloads)
+	}
+	if !strings.Contains(out.String(), "reload skipped") {
+		t.Errorf("output = %s", out)
+	}
+}
+
+func TestAddHostReloadsChangedConfig(t *testing.T) {
+	file := writeFixture(t)
+	opts, _ := newOptions(t, file)
+	backend := &fakeBackend{
+		configJSON:    []byte(`{"apps":{"http":{}}}`),
+		runningConfig: []byte(`{"apps":{}}`),
+	}
+	if err := AddHost(context.Background(), "notes.mesh.homelabb.cc", "10.0.0.9:9000", opts, backend); err != nil {
+		t.Fatal(err)
+	}
+	if len(backend.reloads) != 1 {
+		t.Errorf("reloads = %+v, want one", backend.reloads)
 	}
 }
 
