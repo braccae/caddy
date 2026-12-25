@@ -326,8 +326,8 @@ github.com/fsnotify/fsnotify v1.10.1 h1:b0/UzAf9yR5rhf3RPm9gf3ehBPpf0oZKIjtpKrx5
 github.com/fsnotify/fsnotify v1.10.1/go.mod h1:TLheqan6HD6GBK6PrDWyDPBaEV8LspOxvPSjC+bVfgo=
 github.com/fxamacker/cbor/v2 v2.10.0 h1:HVF3T5vYwLqO81ebPirWEPNv2SMrUMD3HLnKgEr6uWE=
 github.com/fxamacker/cbor/v2 v2.10.0/go.mod h1:uSwlToFuT9BZAKRxxVm3qQC8DR4tlWl7D6pf20iRYH4=
-github.com/gaissmai/bart v0.28.0 h1:89yZLo8NmyqD0RYgJ3QO9HhqqGGw+oWhf90cZm69Lko=
-github.com/gaissmai/bart v0.28.0/go.mod h1:GREWQfTLRWz/c5FTOsIw+KkscuFkIV5t8Rp7Nd1Td5c=
+github.com/gaissmai/bart v0.31.2 h1:ZnPi6Rv1CzM8Xbyhl/CMlnLNWWxsVTFRvRHGQyktykE=
+github.com/gaissmai/bart v0.31.2/go.mod h1:GREWQfTLRWz/c5FTOsIw+KkscuFkIV5t8Rp7Nd1Td5c=
 github.com/gerolf-vent/caddy-vault-storage v1.2.4 h1:vPiXRb46hY15VdJSh2aIwv9nEgr9u7r3wc04vy5PbiY=
 github.com/gerolf-vent/caddy-vault-storage v1.2.4/go.mod h1:RjH4kMm1J7l2qvylguadoFxKZ0fzaYDJoiwYBHQi/+4=
 github.com/ghodss/yaml v1.0.0/go.mod h1:4dBDuWmgqj2HViK6kFavaiC9ZROes6MMH2rRYeMEF04=
@@ -617,10 +617,10 @@ github.com/hashicorp/vault/api v1.23.0/go.mod h1:zransKiB9ftp+kgY8ydjnvCU7Wk8i9L
 github.com/hexops/gotextdiff v1.0.3 h1:gitA9+qJrrTCsiCl7+kh75nPqQt1cx4ZkudSTLoUqJM=
 github.com/hexops/gotextdiff v1.0.3/go.mod h1:pSWU5MAI3yDq+fZBTazCSJysOMbxWL1BSow5/V2vxeg=
 github.com/hpcloud/tail v1.0.0/go.mod h1:ab1qPbhIpdTxEkNHXyeSf5vhxWSCs/tWer42PpOxQnU=
-github.com/hslatman/caddy-crowdsec-bouncer v0.15.1 h1:mBzIS1Hg8H7PuWI52xbixR/aWeY8QO0MFdSFabsBtq4=
-github.com/hslatman/caddy-crowdsec-bouncer v0.15.1/go.mod h1:g+bQYq1OoKHBj5Bk0iP+8P8c4+03NH2py7SgoMmtY9M=
-github.com/hslatman/ipstore v0.5.0 h1:pFbh8OKWOCttHwMvjtF9O02vPKI5HSHlhRk5hlO82rk=
-github.com/hslatman/ipstore v0.5.0/go.mod h1:IauyP66Q5kk1mfjysfAfa2Y4AnN7tFLYJlYHhkPlEPY=
+github.com/hslatman/caddy-crowdsec-bouncer v0.15.2 h1:0HiGxQWhac5CIDb9ZIBp8lLlnKIlZhOnRVBSe5HxIUU=
+github.com/hslatman/caddy-crowdsec-bouncer v0.15.2/go.mod h1:wC+F2xH4gCGKvVAFagVrCSzmVx84LJSUy1nTU2IjXrU=
+github.com/hslatman/ipstore v0.6.0 h1:EdgIxdvUK8kU3tytxLDnZ9ojGui4p7G5A+ZkT5bG9Wc=
+github.com/hslatman/ipstore v0.6.0/go.mod h1:IbKMJN0ERwxep6dPBPzT40I58C7S2Tgvsg8odaJ5zJo=
 github.com/huandu/xstrings v1.3.1/go.mod h1:y5/lhBue+AyNmUVz9RLU9xbLR0o4KIIExikq4ovT0aE=
 github.com/huandu/xstrings v1.6.6 h1:9NZ62sRSv8iTy4CmhzzFVRb1GRhzYRWQHEk1vEPYPmY=
 github.com/huandu/xstrings v1.6.6/go.mod h1:y5/lhBue+AyNmUVz9RLU9xbLR0o4KIIExikq4ovT0aE=
